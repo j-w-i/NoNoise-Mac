@@ -7,6 +7,15 @@ import CoreAudio
 /// risky realtime/HAL code stays in the `@available` engine, the decisions live here and are tested.
 final class IncomingTapLogicTests: XCTestCase {
 
+    // MARK: menu-bar active cleaning predicate (#22)
+
+    func testIsActivelyCleaningTrueOnlyWhenCleaning() {
+        XCTAssertTrue(IncomingCleanupStatus.cleaning.isActivelyCleaning)
+        XCTAssertFalse(IncomingCleanupStatus.off.isActivelyCleaning)
+        XCTAssertFalse(IncomingCleanupStatus.unavailable.isActivelyCleaning)
+        XCTAssertFalse(IncomingCleanupStatus.failed.isActivelyCleaning)
+    }
+
     // MARK: own-process-object validity (global-exclude tap must NOT be built around an unknown id)
 
     func testValidProcessObjectRequiresNoErrAndRealID() {
@@ -34,14 +43,5 @@ final class IncomingTapLogicTests: XCTestCase {
 
     func testRebuildWhenTapDied() {
         XCTAssertEqual(IncomingTapLogic.repinDecision(tapAlive: false), .rebuild)
-    }
-
-    // MARK: menu-bar active cleaning predicate (#22)
-
-    func testIsActivelyCleaningTrueOnlyWhenCleaning() {
-        XCTAssertTrue(IncomingCleanupStatus.cleaning.isActivelyCleaning)
-        XCTAssertFalse(IncomingCleanupStatus.off.isActivelyCleaning)
-        XCTAssertFalse(IncomingCleanupStatus.unavailable.isActivelyCleaning)
-        XCTAssertFalse(IncomingCleanupStatus.failed.isActivelyCleaning)
     }
 }
