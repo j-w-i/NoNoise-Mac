@@ -36,14 +36,19 @@ public enum InputDeviceSelection {
     public struct Resolution: Equatable {
         public let selection: Selection
         /// The device to restore if it comes back: the active selection we just lost, else the
-        /// memory passed in.
+        /// memory passed in. Cleared once it is restored or the user picks another mic.
         public let rememberedUID: String
         public let rememberedName: String
+        /// The device auto-selected while a lost device is remembered (empty when nothing is
+        /// remembered). The memory only holds while the selection is still this fallback.
+        public let fallbackUID: String
 
-        public init(selection: Selection, rememberedUID: String, rememberedName: String) {
+        public init(selection: Selection, rememberedUID: String, rememberedName: String,
+                    fallbackUID: String = "") {
             self.selection = selection
             self.rememberedUID = rememberedUID
             self.rememberedName = rememberedName
+            self.fallbackUID = fallbackUID
         }
     }
 
@@ -55,11 +60,14 @@ public enum InputDeviceSelection {
     /// Resolve the mic to use for one device scan.
     ///
     /// Rules, in order:
+    /// 0. The memory is only kept while the selection is still the fallback this resolver picked
+    ///    (`fallbackUID`). Any other selection was chosen by the user, so the lost device is
+    ///    forgotten and a later reconnect never overrides that pick.
     /// 1. A remembered device that just (re)appeared wins — restore it even though the fallback we
-    ///    are currently sitting on is still present.
-    /// 2. A device that vanished while it was the ACTIVE selection is remembered, so rule 1 can put
-    ///    it back. Only the active selection is remembered, so a deliberate manual pick is never
-    ///    overridden by a later reconnect.
+    ///    are currently sitting on is still present. The memory is then cleared: the restored
+    ///    device is the active selection again, so rule 2 re-remembers it if it vanishes again.
+    /// 2. A device that vanished while it was the ACTIVE (non-fallback) selection is remembered,
+    ///    so rule 1 can put it back.
     /// 3. Otherwise keep the current selection while it is still present.
     /// 4. Otherwise fall back to the system default, else the first device, else clear.
     public static func resolve(devices: [Device],
@@ -68,33 +76,35 @@ public enum InputDeviceSelection {
                                currentName: String?,
                                rememberedUID: String,
                                rememberedName: String,
-                               defaultUID: String?) -> Resolution {
+                               defaultUID: String?,
+                               fallbackUID: String = "") -> Resolution {
 
         let currentStillPresent = !currentUID.isEmpty && devices.contains { $0.uid == currentUID }
 
+        // Rule 0 — the user moved off the fallback: forget the lost device.
+        let onFallback = (!rememberedUID.isEmpty || !rememberedName.isEmpty) && currentUID == fallbackUID
+        var nextRememberedUID = onFallback ? rememberedUID : ""
+        var nextRememberedName = onFallback ? rememberedName : ""
+
         // Rule 2 — the active selection just vanished: remember it (and the name we last saw).
-        var nextRememberedUID = rememberedUID
-        var nextRememberedName = rememberedName
-        if !currentUID.isEmpty && !currentStillPresent {
+        // A vanished fallback is not remembered; the device it stood in for still is.
+        if !currentUID.isEmpty && !currentStillPresent && !onFallback {
             nextRememberedUID = currentUID
-            nextRememberedName = currentName ?? rememberedName
+            nextRememberedName = currentName ?? ""
         }
+        let remembering = !nextRememberedUID.isEmpty || !nextRememberedName.isEmpty
 
         // Rule 1 — a remembered device just (re)appeared: restore it. Match by UID, and fall back
         // to the remembered name because a Bluetooth device can come back under a re-enumerated
         // UID (AirPods are the motivating case).
-        if !nextRememberedUID.isEmpty || !nextRememberedName.isEmpty {
+        if remembering {
             let restored = devices.first { device in
                 appeared(device, previousUIDs: previousUIDs)
                     && (device.uid == nextRememberedUID
                         || (!nextRememberedName.isEmpty && device.name == nextRememberedName))
             }
             if let restored {
-                // Trust the freshly enumerated UID/name from here on: the device may have
-                // re-enumerated, and a stale UID would stop matching next scan.
-                return Resolution(selection: .set(restored.uid),
-                                  rememberedUID: restored.uid,
-                                  rememberedName: restored.name)
+                return Resolution(selection: .set(restored.uid), rememberedUID: "", rememberedName: "")
             }
         }
 
@@ -102,22 +112,20 @@ public enum InputDeviceSelection {
         if currentStillPresent {
             return Resolution(selection: .keep,
                               rememberedUID: nextRememberedUID,
-                              rememberedName: nextRememberedName)
+                              rememberedName: nextRememberedName,
+                              fallbackUID: remembering ? currentUID : "")
         }
 
         // Rule 4 — fall back to the system default, else the first device, else clear.
+        let fallback: String
         if let defaultUID, devices.contains(where: { $0.uid == defaultUID }) {
-            return Resolution(selection: .set(defaultUID),
-                              rememberedUID: nextRememberedUID,
-                              rememberedName: nextRememberedName)
+            fallback = defaultUID
+        } else {
+            fallback = devices.first?.uid ?? ""
         }
-        if let first = devices.first {
-            return Resolution(selection: .set(first.uid),
-                              rememberedUID: nextRememberedUID,
-                              rememberedName: nextRememberedName)
-        }
-        return Resolution(selection: .set(""),
+        return Resolution(selection: .set(fallback),
                           rememberedUID: nextRememberedUID,
-                          rememberedName: nextRememberedName)
+                          rememberedName: nextRememberedName,
+                          fallbackUID: remembering ? fallback : "")
     }
 }

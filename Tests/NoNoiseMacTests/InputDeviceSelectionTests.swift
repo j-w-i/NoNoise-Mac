@@ -34,6 +34,7 @@ final class InputDeviceSelectionTests: XCTestCase {
         XCTAssertEqual(result.selection, .set("BUILTIN"))
         XCTAssertEqual(result.rememberedUID, "AIRPODS")
         XCTAssertEqual(result.rememberedName, "AirPods Pro")
+        XCTAssertEqual(result.fallbackUID, "BUILTIN")
     }
 
     func testFallsBackToFirstDeviceWhenDefaultIsNotInList() {
@@ -79,9 +80,12 @@ final class InputDeviceSelectionTests: XCTestCase {
                                                   currentName: "MacBook Pro Microphone",
                                                   rememberedUID: "AIRPODS",
                                                   rememberedName: "AirPods Pro",
-                                                  defaultUID: "BUILTIN")
+                                                  defaultUID: "BUILTIN",
+                                                  fallbackUID: "BUILTIN")
         XCTAssertEqual(result.selection, .set("AIRPODS"))
-        XCTAssertEqual(result.rememberedUID, "AIRPODS")
+        // Restored: it is the active selection again, so the memory is spent.
+        XCTAssertEqual(result.rememberedUID, "")
+        XCTAssertEqual(result.fallbackUID, "")
     }
 
     func testFullPutAwayAndReturnSequence() {
@@ -100,7 +104,8 @@ final class InputDeviceSelectionTests: XCTestCase {
                                                 currentName: "MacBook Pro Microphone",
                                                 rememberedUID: away.rememberedUID,
                                                 rememberedName: away.rememberedName,
-                                                defaultUID: "BUILTIN")
+                                                defaultUID: "BUILTIN",
+                                                fallbackUID: away.fallbackUID)
         XCTAssertEqual(back.selection, .set("AIRPODS"))
 
         let steady = InputDeviceSelection.resolve(devices: [builtIn, airPods],
@@ -109,7 +114,8 @@ final class InputDeviceSelectionTests: XCTestCase {
                                                   currentName: "AirPods Pro",
                                                   rememberedUID: back.rememberedUID,
                                                   rememberedName: back.rememberedName,
-                                                  defaultUID: "BUILTIN")
+                                                  defaultUID: "BUILTIN",
+                                                  fallbackUID: back.fallbackUID)
         XCTAssertEqual(steady.selection, .keep)
     }
 
@@ -121,9 +127,9 @@ final class InputDeviceSelectionTests: XCTestCase {
                                                   currentName: "MacBook Pro Microphone",
                                                   rememberedUID: "AIRPODS-OLD",
                                                   rememberedName: "AirPods Pro",
-                                                  defaultUID: "BUILTIN")
+                                                  defaultUID: "BUILTIN",
+                                                  fallbackUID: "BUILTIN")
         XCTAssertEqual(result.selection, .set("AIRPODS-NEW"))
-        XCTAssertEqual(result.rememberedUID, "AIRPODS-NEW")
     }
 
     // MARK: a deliberate manual pick must never be overridden
@@ -158,6 +164,93 @@ final class InputDeviceSelectionTests: XCTestCase {
                                                      rememberedName: leaving.rememberedName,
                                                      defaultUID: "BUILTIN")
         XCTAssertEqual(returning.selection, .keep)
+    }
+
+    /// AirPods are restored after a reconnect, then the user deliberately picks the built-in mic
+    /// while the AirPods stay connected. The AirPods leaving and returning must not steal it back.
+    func testManualPickAfterARestoreSurvivesTheNextReconnect() {
+        let away = InputDeviceSelection.resolve(devices: [builtIn],
+                                                previousUIDs: ["BUILTIN", "AIRPODS"],
+                                                currentUID: "AIRPODS",
+                                                currentName: "AirPods Pro",
+                                                rememberedUID: "",
+                                                rememberedName: "",
+                                                defaultUID: "BUILTIN")
+        let back = InputDeviceSelection.resolve(devices: [builtIn, airPods],
+                                                previousUIDs: ["BUILTIN"],
+                                                currentUID: "BUILTIN",
+                                                currentName: "MacBook Pro Microphone",
+                                                rememberedUID: away.rememberedUID,
+                                                rememberedName: away.rememberedName,
+                                                defaultUID: "BUILTIN",
+                                                fallbackUID: away.fallbackUID)
+        XCTAssertEqual(back.selection, .set("AIRPODS"))
+
+        // User picks the built-in mic by hand; the AirPods then leave …
+        let leaving = InputDeviceSelection.resolve(devices: [builtIn],
+                                                   previousUIDs: ["BUILTIN", "AIRPODS"],
+                                                   currentUID: "BUILTIN",
+                                                   currentName: "MacBook Pro Microphone",
+                                                   rememberedUID: back.rememberedUID,
+                                                   rememberedName: back.rememberedName,
+                                                   defaultUID: "BUILTIN",
+                                                   fallbackUID: back.fallbackUID)
+        XCTAssertEqual(leaving.selection, .keep)
+        // … and return.
+        let returning = InputDeviceSelection.resolve(devices: [builtIn, airPods],
+                                                     previousUIDs: ["BUILTIN"],
+                                                     currentUID: "BUILTIN",
+                                                     currentName: "MacBook Pro Microphone",
+                                                     rememberedUID: leaving.rememberedUID,
+                                                     rememberedName: leaving.rememberedName,
+                                                     defaultUID: "BUILTIN",
+                                                     fallbackUID: leaving.fallbackUID)
+        XCTAssertEqual(returning.selection, .keep)
+    }
+
+    /// AirPods vanish and the app falls back to the built-in mic; the user then picks a USB mic.
+    /// The AirPods returning must not override that pick.
+    func testManualPickWhileOnTheFallbackSurvivesTheReconnect() {
+        let away = InputDeviceSelection.resolve(devices: [builtIn, usbMic],
+                                                previousUIDs: ["BUILTIN", "USB", "AIRPODS"],
+                                                currentUID: "AIRPODS",
+                                                currentName: "AirPods Pro",
+                                                rememberedUID: "",
+                                                rememberedName: "",
+                                                defaultUID: "BUILTIN")
+        XCTAssertEqual(away.selection, .set("BUILTIN"))
+
+        let returning = InputDeviceSelection.resolve(devices: [builtIn, usbMic, airPods],
+                                                     previousUIDs: ["BUILTIN", "USB"],
+                                                     currentUID: "USB",
+                                                     currentName: "USB Microphone",
+                                                     rememberedUID: away.rememberedUID,
+                                                     rememberedName: away.rememberedName,
+                                                     defaultUID: "BUILTIN",
+                                                     fallbackUID: away.fallbackUID)
+        XCTAssertEqual(returning.selection, .keep)
+        XCTAssertEqual(returning.rememberedUID, "")
+    }
+
+    /// The only input vanishes (selection cleared), then comes back: it is still restored.
+    func testRestoresAfterAllInputsVanished() {
+        let gone = InputDeviceSelection.resolve(devices: [],
+                                                previousUIDs: ["AIRPODS"],
+                                                currentUID: "AIRPODS",
+                                                currentName: "AirPods Pro",
+                                                rememberedUID: "",
+                                                rememberedName: "",
+                                                defaultUID: nil)
+        XCTAssertEqual(gone.selection, .set(""))
+        let back = InputDeviceSelection.resolve(devices: [builtIn, airPods],
+                                                previousUIDs: [],
+                                                currentUID: "",
+                                                currentName: nil,
+                                                rememberedUID: gone.rememberedUID,
+                                                rememberedName: gone.rememberedName,
+                                                defaultUID: "BUILTIN",
+                                                fallbackUID: gone.fallbackUID)
+        XCTAssertEqual(back.selection, .set("AIRPODS"))
     }
 
     // MARK: appeared(_:)

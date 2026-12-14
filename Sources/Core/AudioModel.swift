@@ -27,6 +27,8 @@ public class AudioModel: NSObject, ObservableObject, AVCaptureAudioDataOutputSam
     private var rememberedInputUID: String = ""
     private var rememberedInputName: String = ""
     private var knownInputUIDs: Set<String> = []
+    /// The mic auto-selected while `rememberedInputUID` is lost; picking any other mic forgets it.
+    private var inputFallbackUID: String = ""
     @Published public var errorMessage: String?
     @Published public var activeOutputDeviceName: String = "Unknown"
     @Published public var permissionStatus: String = "Unknown"
@@ -929,11 +931,13 @@ public class AudioModel: NSObject, ObservableObject, AVCaptureAudioDataOutputSam
                 currentName: currentName,
                 rememberedUID: self.rememberedInputUID,
                 rememberedName: self.rememberedInputName,
-                defaultUID: AVCaptureDevice.default(for: .audio)?.uniqueID)
+                defaultUID: AVCaptureDevice.default(for: .audio)?.uniqueID,
+                fallbackUID: self.inputFallbackUID)
 
             self.knownInputUIDs = Set(devs.map { $0.uniqueID })
             self.rememberedInputUID = resolution.rememberedUID
             self.rememberedInputName = resolution.rememberedName
+            self.inputFallbackUID = resolution.fallbackUID
             if case .set(let uid) = resolution.selection {
                 self.selectedInputDeviceID = uid
             }
